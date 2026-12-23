@@ -31,13 +31,15 @@ class ResumeTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.enterContext(mock.patch.dict(os.environ))
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
         os.environ.pop("RESOURCE_MESH_CHECKPOINT", None)
 
-    def train(self, name, *settings, resume=None):
+    def train(self, name, *settings, resume=None, replan=False):
         arguments = ["--config", str(ROOT / "configs/shapes_cpu.yaml")]
         if resume:
-            arguments += ["--resume", str(self.root / resume)]
+            arguments += ["--resume", str(self.root / resume)] + ["--replan"] * replan
         train.main(arguments + ["--set", *SMALL, f"out_dir={self.root / name}", *settings])
 
     def results(self, name):
@@ -90,6 +92,28 @@ class ResumeTests(unittest.TestCase):
         self.train("first", "optim.epochs=1", resume="state")
         with self.assertRaises(SystemExit):
             self.train("second", "optim.epochs=1", "optim.lr=5e-4", resume="state")
+
+    def test_a_run_can_continue_with_a_shorter_plan(self):
+        with self.interrupt_after(2), self.assertRaises(Interrupted):
+            self.train("first", resume="state")
+        with self.assertRaises(SystemExit):  # only when asked to
+            self.train("second", "optim.epochs=3", resume="state")
+        with self.interrupt_after(2), mock.patch.object(train, "cosine", wraps=train.cosine) as cosine:
+            self.train("second", "optim.epochs=3", resume="state", replan=True)
+        steps_per_epoch = 8
+        self.assertEqual({call.args[3] for call in cosine.call_args_list}, {2 * steps_per_epoch, 3 * steps_per_epoch})
+        self.assertEqual([record["epoch"] for record in self.results("second")[0]], [0, 1, 2, 3])
+        change = [{"after_epoch": 2, "from_epochs": 4, "to_epochs": 3}]
+        self.assertEqual(json.loads((self.root / "second" / "replanned.json").read_text()), change)
+        # From then on it is a run of that length: it continues without being asked, and keeps the record.
+        self.train("third", "optim.epochs=3", resume="state")
+        self.assertEqual(json.loads((self.root / "third" / "replanned.json").read_text()), change)
+
+    def test_a_plan_shorter_than_what_is_done_is_refused(self):
+        with self.interrupt_after(2), self.assertRaises(Interrupted):
+            self.train("first", resume="state")
+        with self.assertRaises(SystemExit):
+            self.train("second", "optim.epochs=1", resume="state", replan=True)
 
     def test_overrides_read_numbers_as_numbers(self):
         self.assertEqual([train.parse_value(text) for text in ("5e-4", "1.0e-3", "3", "false", "runs/quick", "[1, 2]")],

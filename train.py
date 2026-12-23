@@ -68,6 +68,9 @@ def main(argv=None):
     ap.add_argument("--resume", metavar="FOLDER", default=os.environ.get("RESOURCE_MESH_CHECKPOINT"),
                     help="save the run's full state here after every epoch, and continue from it if it is there "
                          "(default: the folder Resource Mesh gives a job)")
+    ap.add_argument("--replan", action="store_true",
+                    help="with --resume: continue the saved run with another optim.epochs. The learning rate, weight decay "
+                         "and EMA schedules follow the new length from the next step on; replanned.json records the change")
     args = ap.parse_args(argv)
     cfg = load_config(args.config, args.set)
     os.makedirs(cfg["out_dir"], exist_ok=True)
@@ -128,8 +131,8 @@ def main(argv=None):
                     "predictor": predictor.state_dict(), "config": cfg, "epoch": epoch},
                    os.path.join(cfg["out_dir"], "ckpt.pt"))
 
-    t0, step, done, history = time.time(), 0, 0, []
-    saved = load_state(args.resume, cfg) if args.resume else None
+    t0, step, done, history, replanned = time.time(), 0, 0, [], []
+    saved = load_state(args.resume, cfg, args.replan) if args.resume else None
     if saved:
         encoder.load_state_dict(saved["encoder"])
         target_encoder.load_state_dict(saved["target_encoder"])
@@ -137,6 +140,14 @@ def main(argv=None):
         opt.load_state_dict(saved["optimizer"])
         step, done, history = saved["step"], saved["epoch"], saved["history"]
         t0 -= saved["seconds"]
+        replanned = saved.get("replanned", [])
+        planned = saved["config"]["optim"]["epochs"]
+        if planned != o["epochs"]:
+            replanned = replanned + [{"after_epoch": done, "from_epochs": planned, "to_epochs": o["epochs"]}]
+            print(f"the plan changes from {planned} to {o['epochs']} epochs", flush=True)
+        if replanned:
+            with open(os.path.join(cfg["out_dir"], "replanned.json"), "w") as f:
+                json.dump(replanned, f, indent=2)
         with open(os.path.join(cfg["out_dir"], "log.jsonl"), "w") as f:
             f.writelines(json.dumps(rec) + "\n" for rec in history)
         save_checkpoint(done)
@@ -205,7 +216,7 @@ def main(argv=None):
         if args.resume:
             save_state(args.resume, encoder=encoder.state_dict(), target_encoder=target_encoder.state_dict(),
                        predictor=predictor.state_dict(), optimizer=opt.state_dict(), config=cfg, epoch=epoch, step=step,
-                       history=history, seconds=time.time() - t0)
+                       history=history, seconds=time.time() - t0, replanned=replanned)
 
 
 if __name__ == "__main__":

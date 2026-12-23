@@ -82,8 +82,17 @@ class ViTEncoder(nn.Module):
         self.norm = nn.LayerNorm(dim)
         self.apply(_init_weights)
 
+    def embed_patches(self, imgs):
+        if imgs.device.type != "mps":
+            return self.patch_embed(imgs).flatten(2).transpose(1, 2)
+        # The same sums as a matrix product: on a Mac's GPU, PyTorch 2.5 can't train the convolution
+        # ("view size is not compatible with input tensor's size and stride").
+        g, p = self.grid, self.patch_embed.kernel_size[0]
+        patches = imgs.reshape(len(imgs), -1, g, p, g, p).permute(0, 2, 4, 1, 3, 5).flatten(3).flatten(1, 2)
+        return F.linear(patches, self.patch_embed.weight.flatten(1), self.patch_embed.bias)
+
     def forward(self, imgs, keep_idx=None):
-        x = self.patch_embed(imgs).flatten(2).transpose(1, 2) + self.pos  # (B, N, D)
+        x = self.embed_patches(imgs) + self.pos  # (B, N, D)
         if keep_idx is not None:
             x = gather_tokens(x, keep_idx)
         for blk in self.blocks:

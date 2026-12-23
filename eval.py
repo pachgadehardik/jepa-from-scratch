@@ -27,7 +27,7 @@ def main(argv=None):
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     d = cfg["data"]
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     tr = DataLoader(build_dataset(d["name"], d["root"], "train", d["img_size"]), batch_size=512)
     te = DataLoader(build_dataset(d["name"], d["root"], "test", d["img_size"]), batch_size=512)
 

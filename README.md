@@ -56,7 +56,15 @@ interrupted run ends exactly where an uninterrupted one does, on the CPU and, in
 python -m unittest discover -s tests
 ```
 
+To finish sooner than planned, continue with a shorter plan rather than stopping early. The learning rate, weight decay
+and EMA schedules then wind down by the new last epoch, and `replanned.json` in the run's folder records the change:
+
+```bash
+python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume --replan --set optim.epochs=200
+```
+
 On older GPUs without bf16, such as the GTX 10 series, add `--set amp=false`; it's faster there.
+On a Mac's GPU, use `--set device=mps amp=false`.
 
 ## Run it on a shared GPU
 

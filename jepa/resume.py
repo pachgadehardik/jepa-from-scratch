@@ -25,9 +25,11 @@ def restore_random_state(state):
         torch.cuda.set_rng_state_all(state["cuda"])
 
 
-def comparable(cfg):
+def comparable(cfg, replan=False):
     cfg = {key: value for key, value in cfg.items() if key not in NOT_PART_OF_THE_RUN}
     cfg["data"] = {key: value for key, value in cfg["data"].items() if key != "root"}
+    if replan:
+        cfg["optim"] = {key: value for key, value in cfg["optim"].items() if key != "epochs"}
     return cfg
 
 
@@ -38,12 +40,17 @@ def save_state(folder, **state):
     os.replace(path + ".tmp", path)
 
 
-def load_state(folder, cfg):
-    """The saved state on the CPU, or None if there is none yet. Refuses the state of a different run."""
+def load_state(folder, cfg, replan=False):
+    """The saved state on the CPU, or None if there is none yet. Refuses the state of a different run.
+
+    With `replan` the run may have another number of epochs than the saved one, as long as it isn't past the new end.
+    """
     path = os.path.join(folder, "state.pt")
     if not os.path.isfile(path):
         return None
     state = torch.load(path, map_location="cpu", weights_only=True)
-    if comparable(state["config"]) != comparable(cfg):
+    if comparable(state["config"], replan) != comparable(cfg, replan):
         raise SystemExit(f"{path} belongs to a run with other settings. Use another --resume folder, or the same settings.")
+    if state["epoch"] > cfg["optim"]["epochs"]:
+        raise SystemExit(f"{path} already has {state['epoch']} epochs, more than the {cfg['optim']['epochs']} asked for.")
     return state
