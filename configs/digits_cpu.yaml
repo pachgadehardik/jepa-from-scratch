@@ -1,0 +1,22 @@
+# Sanity run that needs no download and finishes on a laptop CPU in minutes.
+# scikit-learn's 8x8 digits, upsampled to 32x32. Too small to say anything about
+# JEPA at scale; it only checks that the pipeline learns and that the collapse
+# monitors move the way they should.
+out_dir: runs/digits_cpu
+seed: 0
+num_workers: 0
+data: {name: digits, root: data, img_size: 32, crop_scale: [0.5, 1.0]}
+model: {patch_size: 4, dim: 128, depth: 4, heads: 4, pred_dim: 64, pred_depth: 2, pred_heads: 4}
+mask: {num_targets: 4, target_scale: [0.15, 0.2], target_aspect: [0.75, 1.5], context_scale: [0.85, 1.0], min_keep: 4}
+optim:
+  epochs: 100
+  batch_size: 128
+  lr: 1.0e-3
+  final_lr: 1.0e-6
+  warmup_epochs: 10
+  weight_decay: 0.04
+  final_weight_decay: 0.4
+  ema: [0.996, 1.0]
+  loss: smooth_l1
+  grad_clip: 1.0
+eval: {every: 10, knn_k: 20}

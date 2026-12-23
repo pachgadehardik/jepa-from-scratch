@@ -1,0 +1,21 @@
+# Second step: 96x96 STL-10, pretrain on the 100k unlabeled split, probe on the labeled split.
+# patch 8 -> 12x12 = 144 patches. One 40-48 GB GPU.
+out_dir: runs/stl10_vit_small
+seed: 0
+num_workers: 8
+data: {name: stl10, root: data, img_size: 96, crop_scale: [0.3, 1.0]}
+model: {patch_size: 8, dim: 384, depth: 12, heads: 6, pred_dim: 192, pred_depth: 6, pred_heads: 6}
+mask: {num_targets: 4, target_scale: [0.15, 0.2], target_aspect: [0.75, 1.5], context_scale: [0.85, 1.0], min_keep: 10}
+optim:
+  epochs: 200
+  batch_size: 256
+  start_lr: 1.0e-4
+  lr: 1.0e-3
+  final_lr: 1.0e-6
+  warmup_epochs: 15
+  weight_decay: 0.04
+  final_weight_decay: 0.4
+  ema: [0.996, 1.0]
+  loss: smooth_l1
+  grad_clip: 1.0
+eval: {every: 10, knn_k: 20, max_batches: 20}
