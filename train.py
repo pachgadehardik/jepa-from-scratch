@@ -2,6 +2,7 @@
 
     python train.py --config configs/cifar10_vit_tiny.yaml
     python train.py --config configs/digits_cpu.yaml --set optim.epochs=50 out_dir=runs/quick
+    python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume   # run it again to continue
 
 Every `eval.every` epochs it logs collapse monitors (std_norm, erank) and k-NN
 accuracy of the *target* (EMA) encoder to <out_dir>/log.jsonl.
@@ -22,7 +23,18 @@ from torch.utils.data import DataLoader
 from jepa.data import build_dataset
 from jepa.masks import sample_masks
 from jepa.metrics import embedding_stats, extract_features, knn_accuracy
+from jepa.resume import load_state, restore_random_state, save_state
 from jepa.vit import Predictor, ViTEncoder, gather_tokens
+
+
+def parse_value(text):
+    value = yaml.safe_load(text)
+    if isinstance(value, str):  # YAML reads 5e-4 as text; only 5.0e-4 is a number to it
+        try:
+            return float(value)
+        except ValueError:
+            pass
+    return value
 
 
 def load_config(path, overrides):
@@ -34,7 +46,7 @@ def load_config(path, overrides):
         *parents, leaf = key.split(".")
         for p in parents:
             node = node.setdefault(p, {})
-        node[leaf] = yaml.safe_load(value)
+        node[leaf] = parse_value(value)
     return cfg
 
 
@@ -49,11 +61,14 @@ def build_models(cfg):
     return enc, pred
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--set", nargs="*", default=[], help="overrides like optim.lr=5e-4")
-    args = ap.parse_args()
+    ap.add_argument("--resume", metavar="FOLDER", default=os.environ.get("RESOURCE_MESH_CHECKPOINT"),
+                    help="save the run's full state here after every epoch, and continue from it if it is there "
+                         "(default: the folder Resource Mesh gives a job)")
+    args = ap.parse_args(argv)
     cfg = load_config(args.config, args.set)
     os.makedirs(cfg["out_dir"], exist_ok=True)
     with open(os.path.join(cfg["out_dir"], "config.yaml"), "w") as f:
@@ -70,8 +85,9 @@ def main():
     pre_ds = build_dataset(d["name"], d["root"], "pretrain", d["img_size"], d.get("crop_scale", (0.3, 1.0)))
     tr_ds = build_dataset(d["name"], d["root"], "train", d["img_size"])
     te_ds = build_dataset(d["name"], d["root"], "test", d["img_size"])
+    # Workers that live on between epochs carry random state no file can restore, so a resumable run starts new ones.
     loader = DataLoader(pre_ds, batch_size=o["batch_size"], shuffle=True, drop_last=True,
-                        num_workers=nw, pin_memory=device == "cuda", persistent_workers=nw > 0)
+                        num_workers=nw, pin_memory=device == "cuda", persistent_workers=nw > 0 and not args.resume)
     tr_loader = DataLoader(tr_ds, batch_size=512, num_workers=nw)
     te_loader = DataLoader(te_ds, batch_size=512, num_workers=nw)
 
@@ -102,14 +118,33 @@ def main():
                "knn": knn_accuracy(ftr, ytr, fte, yte, k=ev.get("knn_k", 20)),
                "lr": opt.param_groups[0]["lr"], "minutes": (time.time() - t0) / 60}
         print(json.dumps({k: round(v, 4) if isinstance(v, float) else v for k, v in rec.items()}), flush=True)
+        history.append(rec)
         with open(os.path.join(cfg["out_dir"], "log.jsonl"), "a") as f:
             f.write(json.dumps(rec) + "\n")
         encoder.train()
 
-    t0 = time.time()
-    evaluate(0, 0, None, t0)  # random-init baseline
-    step = 0
-    for epoch in range(1, o["epochs"] + 1):
+    def save_checkpoint(epoch):
+        torch.save({"encoder": encoder.state_dict(), "target_encoder": target_encoder.state_dict(),
+                    "predictor": predictor.state_dict(), "config": cfg, "epoch": epoch},
+                   os.path.join(cfg["out_dir"], "ckpt.pt"))
+
+    t0, step, done, history = time.time(), 0, 0, []
+    saved = load_state(args.resume, cfg) if args.resume else None
+    if saved:
+        encoder.load_state_dict(saved["encoder"])
+        target_encoder.load_state_dict(saved["target_encoder"])
+        predictor.load_state_dict(saved["predictor"])
+        opt.load_state_dict(saved["optimizer"])
+        step, done, history = saved["step"], saved["epoch"], saved["history"]
+        t0 -= saved["seconds"]
+        with open(os.path.join(cfg["out_dir"], "log.jsonl"), "w") as f:
+            f.writelines(json.dumps(rec) + "\n" for rec in history)
+        save_checkpoint(done)
+        restore_random_state(saved["random"])
+        print(f"continuing after epoch {done}", flush=True)
+    else:
+        evaluate(0, 0, None, t0)  # random-init baseline
+    for epoch in range(done + 1, o["epochs"] + 1):
         encoder.train()
         predictor.train()
         running = []
@@ -166,9 +201,11 @@ def main():
         loss_avg = sum(running) / len(running)
         if epoch % ev["every"] == 0 or epoch == o["epochs"]:
             evaluate(epoch, step, loss_avg, t0)
-        torch.save({"encoder": encoder.state_dict(), "target_encoder": target_encoder.state_dict(),
-                    "predictor": predictor.state_dict(), "config": cfg, "epoch": epoch},
-                   os.path.join(cfg["out_dir"], "ckpt.pt"))
+        save_checkpoint(epoch)
+        if args.resume:
+            save_state(args.resume, encoder=encoder.state_dict(), target_encoder=target_encoder.state_dict(),
+                       predictor=predictor.state_dict(), optimizer=opt.state_dict(), config=cfg, epoch=epoch, step=step,
+                       history=history, seconds=time.time() - t0)
 
 
 if __name__ == "__main__":

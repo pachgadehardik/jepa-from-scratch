@@ -16,14 +16,14 @@ from jepa.metrics import embedding_stats, extract_features, knn_accuracy, linear
 from train import build_models
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--which", default="target_encoder", choices=["target_encoder", "encoder"])
     ap.add_argument("--random-init", action="store_true")
     ap.add_argument("--pixels", action="store_true")
     ap.add_argument("--probe-epochs", type=int, default=100)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     d = cfg["data"]

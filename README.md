@@ -42,6 +42,35 @@ python train.py --config configs/shapes_cpu.yaml --set target_mode=online_grad o
 
 Override any config value with `--set key.subkey=value`.
 
+## Long runs: stop and continue
+
+```bash
+python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume
+```
+
+After every epoch the full state goes into the `--resume` folder: networks, optimizer, log and random number
+generators. Run the same command again to continue after the last finished epoch. `tests/test_resume.py` checks that an
+interrupted run ends exactly where an uninterrupted one does, on the CPU and, in PyTorch's deterministic mode, on a GPU:
+
+```bash
+python -m unittest discover -s tests
+```
+
+On older GPUs without bf16, such as the GTX 10 series, add `--set amp=false`; it's faster there.
+
+## Run it on a shared GPU
+
+`pool_job.py` does the whole CIFAR-10 run as one [Resource Mesh](https://github.com/pachgadehardik/resource-mesh) job:
+it unpacks the pool's copy of CIFAR-10, trains, continues after interruptions, and runs the three evaluations. Send this
+folder with `pool_job.py` as the starting file, the PyTorch environment, a GPU, the `cifar10` dataset, a time limit of
+172800 seconds, and these arguments:
+
+```
+--config configs/cifar10_vit_tiny.yaml --set amp=false
+```
+
+`run/summary.json` comes back with the k-NN curve and the final scores side by side.
+
 | Config | Data | Encoder | Hardware |
 | --- | --- | --- | --- |
 | `shapes_cpu.yaml` | 8k procedural 5-shape images, 32 px | 0.8M params | CPU |
@@ -70,6 +99,9 @@ jepa/data.py     CIFAR-10, STL-10, ImageFolder, sklearn digits, procedural shape
 jepa/metrics.py  collapse monitors, k-NN, linear probe
 train.py         training loop with LR / WD / EMA schedules, bf16 on GPU
 eval.py          frozen-feature evaluation and baselines
+jepa/resume.py   save and continue a run
+pool_job.py      the CIFAR-10 run as one Resource Mesh job
+tests/           an interrupted run must match an uninterrupted one
 configs/         one YAML per rung
 RESULTS.md       what the CPU sanity runs produced
 ```
