@@ -1,4 +1,4 @@
-"""Train and evaluate as one Resource Mesh job (https://github.com/pachgadehardik/resource-mesh).
+"""Train and evaluate as one job on Resource Mesh, a pool for sharing computers that isn't public yet.
 
 Send this folder with pool_job.py as the starting file, the PyTorch environment, a GPU and the cifar10 dataset:
 

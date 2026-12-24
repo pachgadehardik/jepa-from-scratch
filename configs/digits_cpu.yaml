@@ -4,6 +4,7 @@
 # monitors move the way they should.
 out_dir: runs/digits_cpu
 seed: 0
+device: cpu
 num_workers: 0
 data: {name: digits, root: data, img_size: 32, crop_scale: [0.5, 1.0]}
 model: {patch_size: 4, dim: 128, depth: 4, heads: 4, pred_dim: 64, pred_depth: 2, pred_heads: 4}

@@ -1,4 +1,4 @@
-"""Draw the CIFAR-10 figures in results/figures from a finished run. Needs matplotlib and scikit-learn as well.
+"""Draw the CIFAR-10 figures in results/figures from a finished run.
 
     python figures.py --run runs/cifar10_vit_tiny
 
@@ -18,7 +18,7 @@ from torch.utils.data import DataLoader
 
 from jepa.data import STATS, build_dataset
 from jepa.metrics import extract_features
-from train import build_models
+from train import best_device, build_models
 
 CLASSES = "airplane car bird cat deer dog frog horse ship truck".split()
 VEHICLES = (0, 1, 8, 9)
@@ -31,9 +31,9 @@ plt.rcParams.update({"font.family": ["Arial", "DejaVu Sans"], "font.size": 14, "
 def look_inside(run, cache):
     """Nearest training images for the first test image of each class, and a 2D map of 2,500 test images."""
     from sklearn.manifold import TSNE
-    ck = torch.load(run / "ckpt.pt", map_location="cpu", weights_only=False)
+    ck = torch.load(run / "ckpt.pt", map_location="cpu", weights_only=True)
     d = ck["config"]["data"]
-    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    device = best_device()
     sets = {split: build_dataset("cifar10", d["root"], split, 32) for split in ("train", "test")}
     y = torch.tensor([sets["test"][i][1] for i in range(len(sets["test"]))])
     first = [int((y == c).nonzero()[0]) for c in range(10)]

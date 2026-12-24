@@ -4,8 +4,9 @@
     python train.py --config configs/digits_cpu.yaml --set optim.epochs=50 out_dir=runs/quick
     python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume   # run it again to continue
 
-Every `eval.every` epochs it logs collapse monitors (std_norm, erank) and k-NN
-accuracy of the *target* (EMA) encoder to <out_dir>/log.jsonl.
+Every `eval.every` epochs it prints how the *target* (EMA) encoder is doing: k-NN accuracy, and two numbers that warn
+of collapse, the spread (std_norm) and the effective rank (erank). The same numbers go into <out_dir>/log.jsonl, and
+`python plot.py <out_dir>` draws them.
 """
 import argparse
 import copy
@@ -61,6 +62,10 @@ def build_models(cfg):
     return enc, pred
 
 
+def best_device():
+    return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -80,7 +85,7 @@ def main(argv=None):
     seed = cfg.get("seed", 0)
     random.seed(seed)
     torch.manual_seed(seed)
-    device = cfg.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = cfg.get("device") or best_device()
     amp = device == "cuda" and cfg.get("amp", True)
 
     d, o, mk, ev = cfg["data"], cfg["optim"], cfg["mask"], cfg["eval"]
@@ -120,7 +125,9 @@ def main(argv=None):
         rec = {"epoch": epoch, "step": step, "loss": loss_avg, **embedding_stats(fte),
                "knn": knn_accuracy(ftr, ytr, fte, yte, k=ev.get("knn_k", 20)),
                "lr": opt.param_groups[0]["lr"], "minutes": (time.time() - t0) / 60}
-        print(json.dumps({k: round(v, 4) if isinstance(v, float) else v for k, v in rec.items()}), flush=True)
+        name = "untrained" if epoch == 0 else f"epoch {epoch}/{o['epochs']}"
+        print(f"{name:<13} k-NN {rec['knn']:.1%}   spread {rec['std_norm']:.4f}   effective rank {rec['erank']:.1f} "
+              f"of {encoder.dim}   {rec['minutes']:.1f} min", flush=True)
         history.append(rec)
         with open(os.path.join(cfg["out_dir"], "log.jsonl"), "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -172,6 +179,7 @@ def main(argv=None):
                     g["weight_decay"] = wd
             momentum = ema0 + (ema1 - ema0) * step / total
 
+            # 1) hide: four target blocks, and a context block without them
             ctx_idx, tgt_list = sample_masks(B, encoder.grid, mk["num_targets"], tuple(mk["target_scale"]),
                                              tuple(mk["target_aspect"]), tuple(mk["context_scale"]), mk["min_keep"])
             ctx_idx = ctx_idx.to(device)
@@ -179,7 +187,7 @@ def main(argv=None):
             M = len(tgt_list)
 
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=amp):
-                # 1) targets: full image through the target encoder, then layer-norm
+                # 2) answer key: the full image through the target encoder, then layer-norm
                 if target_mode == "online_grad":
                     h = encoder(x)  # gradients flow into the targets: expected to collapse
                 else:
@@ -187,21 +195,22 @@ def main(argv=None):
                         h = target_encoder(x)
                 h = F.layer_norm(h, (h.size(-1),))
                 h = gather_tokens(h.repeat(M, 1, 1), tgt_idx)
-                # 2) context: only the visible patches through the online encoder
+                # 3) guess: only the visible patches go through the context encoder, and the predictor
+                # says what each hidden block is, given where it is
                 z = encoder(x, ctx_idx)
-                # 3) predict each target block from the context + target positions
                 p = predictor(z.repeat(M, 1, 1), ctx_idx.repeat(M, 1), tgt_idx)
                 if o.get("loss", "smooth_l1") == "l2":
                     loss = F.mse_loss(p.float(), h.float())
                 else:
                     loss = F.smooth_l1_loss(p.float(), h.float())
 
+            # 4) learn: the context encoder and predictor by gradients, the target encoder by following along (EMA)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             if o.get("grad_clip"):
                 torch.nn.utils.clip_grad_norm_(params, o["grad_clip"])
             opt.step()
-            with torch.no_grad():  # 4) EMA update of the target encoder
+            with torch.no_grad():
                 for pt, po in zip(target_encoder.parameters(), encoder.parameters()):
                     pt.mul_(momentum).add_(po.detach(), alpha=1 - momentum)
             running.append(loss.item())
@@ -210,6 +219,7 @@ def main(argv=None):
             step += 1
 
         loss_avg = sum(running) / len(running)
+        print(f"epoch {epoch}/{o['epochs']}: loss {loss_avg:.4f}, {(time.time() - t0) / 60:.1f} min so far", flush=True)
         if epoch % ev["every"] == 0 or epoch == o["epochs"]:
             evaluate(epoch, step, loss_avg, t0)
         save_checkpoint(epoch)

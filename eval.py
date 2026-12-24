@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 from jepa.data import build_dataset
 from jepa.metrics import embedding_stats, extract_features, knn_accuracy, linear_probe
-from train import build_models
+from train import best_device, build_models
 
 
 def main(argv=None):
@@ -24,10 +24,10 @@ def main(argv=None):
     ap.add_argument("--pixels", action="store_true")
     ap.add_argument("--probe-epochs", type=int, default=100)
     args = ap.parse_args(argv)
-    ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
+    ck = torch.load(args.ckpt, map_location="cpu", weights_only=True)
     cfg = ck["config"]
     d = cfg["data"]
-    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    device = best_device()
     tr = DataLoader(build_dataset(d["name"], d["root"], "train", d["img_size"]), batch_size=512)
     te = DataLoader(build_dataset(d["name"], d["root"], "test", d["img_size"]), batch_size=512)
 

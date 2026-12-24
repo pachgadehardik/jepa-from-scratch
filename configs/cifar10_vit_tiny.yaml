@@ -1,5 +1,5 @@
 # First real run. ViT-Tiny-ish encoder on 32x32 CIFAR-10, patch 4 -> 8x8 = 64 patches.
-# Fits easily on one 24-48 GB GPU.
+# About 10 hours on a recent MacBook Pro; also runs on a 6 GB graphics card.
 out_dir: runs/cifar10_vit_tiny
 seed: 0
 num_workers: 8
@@ -7,7 +7,7 @@ data: {name: cifar10, root: data, img_size: 32, crop_scale: [0.3, 1.0]}
 model: {patch_size: 4, dim: 192, depth: 12, heads: 3, pred_dim: 96, pred_depth: 6, pred_heads: 3}
 mask: {num_targets: 4, target_scale: [0.15, 0.2], target_aspect: [0.75, 1.5], context_scale: [0.85, 1.0], min_keep: 10}
 optim:
-  epochs: 300
+  epochs: 200
   batch_size: 512
   start_lr: 1.0e-4
   lr: 1.0e-3

@@ -58,11 +58,12 @@ cat 56%. Vehicles are easy; cats and dogs are each other's most common mistake. 
 
 | | Epochs | Training time | Per epoch |
 | --- | --- | --- | --- |
-| GTX 1060 laptop, as a [Resource Mesh](https://github.com/pachgadehardik/resource-mesh) job | 1-17 | 3 h 25 min | 12 min |
+| GTX 1060 laptop, as a job on Resource Mesh (my own pool for sharing computers) | 1-17 | 3 h 25 min | 12 min |
 | Apple M3 Pro, run directly | 18-200 | 9 h 8 min | 3 min |
 
 - The laptop overheated, so its job was paused most of the time. That's why it looks so slow; the per-epoch times don't compare the two GPUs.
-- It was planned for 300 epochs and shortened to 200 after epoch 17, with `--replan`.
+- It was planned for 300 epochs and shortened to 200 after epoch 17, with `--replan`. The config now says 200, so a new run
+  follows a slightly different schedule for its first 17 epochs.
 - `minutes` in the log also counts 5 h 14 min when the Mac was asleep with an empty battery, between epochs 165 and 170.
 
 Limits: one run with one seed, on 32 px images. The scores aren't comparable to the I-JEPA paper, which trains much larger models on ImageNet.

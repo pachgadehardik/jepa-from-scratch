@@ -1,130 +1,196 @@
 # jepa-from-scratch
 
-A small, readable I-JEPA (Image Joint-Embedding Predictive Architecture) in plain PyTorch,
-built to learn how JEPA training works and how it fails. About 600 lines, no framework.
+A small I-JEPA in plain PyTorch, made to be read, run and broken.
 
-**Before:** JEPA is something you read about in Meta papers and on X.
-**After:** you can train one on one GPU (or a laptop CPU for the smallest run), watch the
-collapse monitors, and compare against honest baselines.
+JEPA (Joint-Embedding Predictive Architecture) is Yann LeCun's idea for learning without labels: hide part of an image,
+and predict what the hidden part *means* rather than its pixels. This repo trains one from zero, shows you whether it is
+really learning, and lets you watch it fail.
 
-**First real result:** 200 epochs on CIFAR-10 without labels reach 74.6% with k-NN, against 31.6% for the same network
-untrained and 45.7% for raw pixels. Curves, checks and limits are in [RESULTS.md](RESULTS.md).
+<img src="results/figures/demo.png" width="760" alt="Ten pictures, each with the five that look most alike to the model. Before training they are a random mix. After training most are the same kind of thing: cars with cars, frogs with frogs, ships with ships.">
 
-![Training curves on CIFAR-10](results/figures/cifar10_training.png)
+*Each picture on the left, and the five that look most alike to the model. This is what `python demo.py` draws.*
 
-## What it does
+**After 200 epochs on CIFAR-10 without a single label, it gets 74.6% right** (k-NN accuracy). The same network untrained
+gets 31.6%, and raw pixels 45.7%. The story behind it:
+[I trained my own JEPA](https://hardikpachgade.in/research/jepa/).
 
-1. Masks 4 target blocks (15-20% of the image each) and keeps a large context block (85-100%)
-   with the targets removed.
-2. A ViT **context encoder** embeds only the visible patches.
-3. A narrow ViT **predictor** gets the context embeddings plus mask tokens at the target
-   positions and predicts the target embeddings.
-4. The **target encoder**, an EMA copy of the context encoder, embeds the full image; its
-   layer-normed outputs at the target positions are the regression targets (smooth L1).
-5. Gradients update the context encoder and predictor; the target encoder follows by EMA
-   (momentum 0.996 -> 1.0).
+## Try it
 
-Schedules follow the I-JEPA paper (Assran et al., CVPR 2023, Appendix A): AdamW, LR warmup
-1e-4 -> 1e-3 then cosine to 1e-6, weight decay 0.04 -> 0.4.
-
-## Quick start
+You need Python 3.10 or newer. The first three steps don't need a graphics card.
 
 ```bash
+git clone https://github.com/pachgadehardik/jepa-from-scratch
+cd jepa-from-scratch
+python3 -m venv .venv
+source .venv/bin/activate          # on Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+```
 
-# Rung 0: CPU sanity run, ~10 min on 4 cores, no download
+### 1. See what a trained model knows
+
+```bash
+python demo.py
+```
+
+The first time, it downloads the trained model (21 MB) and CIFAR-10 (170 MB, a few minutes). Then it takes under a minute and
+saves the picture above as `demo.png`.
+
+Try your own photo, as JPG or PNG: `python demo.py --image my_photo.jpg`. The model has only ever seen tiny pictures of
+airplanes, cars, birds, cats, deer, dogs, frogs, horses, ships and trucks, so give it one of those, whole and in the middle.
+It's easily fooled: to this model, a close-up of an owl looks like a cat.
+
+### 2. Train a tiny one on your laptop
+
+About 10 minutes on the CPU, with images it draws itself:
+
+```bash
 python train.py --config configs/shapes_cpu.yaml
+```
 
-# Rung 1: CIFAR-10 on one GPU (downloads into ./data)
-python train.py --config configs/cifar10_vit_tiny.yaml
-python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt                # k-NN + linear probe
-python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt --random-init  # untrained baseline
-python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt --pixels       # raw-pixel baseline
+### 3. Make it collapse
 
-# Collapse ablation: targets come from the online encoder *with* gradients
+JEPA can cheat: if every picture gets the same numbers, every guess is right.
+
+![In a healthy model, boats, trees and cars each have their own area. In a collapsed one they all sit on one spot](docs/collapse.svg)
+
+This run lets the model train its own answer key, so it finds that cheat. About 5 minutes.
+Then put both runs side by side:
+
+```bash
 python train.py --config configs/shapes_cpu.yaml --set target_mode=online_grad optim.epochs=10 out_dir=runs/collapse
+python plot.py runs/shapes_cpu runs/collapse --names healthy collapsed
 ```
 
-Override any config value with `--set key.subkey=value`.
+![The healthy run keeps its spread. The collapsed run has a perfect loss of zero and no spread left.](results/figures/shapes_collapse.png)
 
-## Long runs: stop and continue
+**The collapsed run has the perfect loss: zero.** That's the most useful thing to know about JEPA: the loss can't tell you
+whether it works.
+
+### 4. Train on real images
+
+The published run took about 3 minutes per epoch on a MacBook Pro (M3 Pro, PyTorch 2.5), so 10 hours in all. A short test
+with PyTorch 2.16 needed only about 1 minute per epoch. It also runs on a 6 GB graphics card.
 
 ```bash
-python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume
+python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_state
+python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt                  # the trained model
+python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt --random-init    # the same network, untrained
+python eval.py --ckpt runs/cifar10_vit_tiny/ckpt.pt --pixels         # no network at all
 ```
 
-After every epoch the full state goes into the `--resume` folder: networks, optimizer, log and random number
-generators. Run the same command again to continue after the last finished epoch. `tests/test_resume.py` checks that an
-interrupted run ends exactly where an uninterrupted one does, on the CPU and, in PyTorch's deterministic mode, on a GPU:
+You can stop it at any time: run the same `train.py` command again and it continues after the last finished epoch.
 
-```bash
-python -m unittest discover -s tests
+<details>
+<summary>Notes for your graphics card</summary>
+
+- **NVIDIA on Windows:** `pip` installs PyTorch without GPU support there. Get the right command from
+  [pytorch.org](https://pytorch.org/get-started/locally/).
+- **GTX 10 series and older:** add `--set amp=false`. These cards don't have bf16, and it's faster without.
+- **Mac:** the GPU is used by itself.
+- **Out of memory:** add `--set optim.batch_size=256 optim.lr=5e-4`.
+</details>
+
+## How it works
+
+Training repeats one small exercise on every picture:
+
+![Hide four blocks of a picture, guess what a hidden block means from the rest, and compare with the answer key](docs/one-step.svg)
+
+Three networks do it:
+
+```mermaid
+flowchart TD
+    I[Image] --> V[Visible patches] --> C["<b>Context encoder</b><br/>learns"] --> P["<b>Predictor</b><br/>small on purpose"]
+    H[Where the hidden blocks are] --> P
+    I --> F[Full image] --> T["<b>Target encoder</b><br/>slow copy of the context encoder"] --> E[Embeddings of the hidden blocks]
+    P --> L{{Loss: how far off is the guess?}}
+    E --> L
 ```
 
-To finish sooner than planned, continue with a shorter plan rather than stopping early. The learning rate, weight decay
-and EMA schedules then wind down by the new last epoch, and `replanned.json` in the run's folder records the change:
+1. **Hide.** Pick four blocks of the image to hide, each 15-20% of it. The context encoder sees only what's left.
+2. **Answer key.** The target encoder sees the whole image. What it says about the hidden blocks is the right answer.
+3. **Guess.** The predictor gets the visible part and the positions of the hidden blocks, and guesses that answer.
+4. **Learn.** The loss trains the context encoder and the predictor. The target encoder isn't trained: it slowly follows the
+   context encoder (an exponential moving average, EMA). That is what makes collapse hard.
 
-```bash
-python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_resume --replan --set optim.epochs=200
-```
+When training is done, you throw the predictor away and keep the target encoder. It turns an image into a short list of
+numbers that says what's in it.
 
-On older GPUs without bf16, such as the GTX 10 series, add `--set amp=false`; it's faster there.
-On a Mac's GPU, use `--set device=mps amp=false`.
+### Read the code in this order
 
-## Run it on a shared GPU
+| File | Lines | What it is |
+| --- | --- | --- |
+| [`jepa/masks.py`](jepa/masks.py) | 51 | Which patches to hide |
+| [`jepa/vit.py`](jepa/vit.py) | 132 | The encoder and the predictor |
+| [`train.py`](train.py) | 233 | The training loop. The four steps above are numbered in it |
+| [`jepa/metrics.py`](jepa/metrics.py) | 71 | Is it learning, or collapsing? |
+| [`jepa/data.py`](jepa/data.py) | 126 | The datasets, and the drawn shapes |
 
-`pool_job.py` does the whole CIFAR-10 run as one [Resource Mesh](https://github.com/pachgadehardik/resource-mesh) job:
-it unpacks the pool's copy of CIFAR-10, trains, continues after interruptions, and runs the three evaluations. Send this
-folder with `pool_job.py` as the starting file, the PyTorch environment, a GPU, the `cifar10` dataset, a time limit of
-172800 seconds, and these arguments:
+## Is it learning? What to watch
 
-```
---config configs/cifar10_vit_tiny.yaml --set amp=false
-```
+Training prints these every few epochs and saves them in `runs/<name>/log.jsonl`. Epoch 0 is the untrained network, so
+every run carries its own baseline.
 
-`run/summary.json` comes back with the k-NN curve and the final scores side by side.
-
-| Config | Data | Encoder | Hardware |
+| Signal | In the log | What it says | Warning sign |
 | --- | --- | --- | --- |
-| `shapes_cpu.yaml` | 8k procedural 5-shape images, 32 px | 0.8M params | CPU |
-| `cifar10_vit_tiny.yaml` | CIFAR-10, 32 px, patch 4 | ViT-Tiny (192 x 12) | 1 GPU |
-| `stl10_vit_small.yaml` | STL-10 100k unlabeled, 96 px, patch 8 | ViT-Small (384 x 12) | 1 x 40-48 GB GPU |
-| `imagenet100_vit_small.yaml` | ImageNet-100 (ImageFolder), 224 px, patch 16 | ViT-Small | 1 x 40-48 GB GPU or more |
+| Spread | `std_norm` | Do different images get different numbers? | Falls towards 0 |
+| k-NN accuracy | `knn` | Do images of the same kind get similar numbers? | No better than epoch 0 |
+| Effective rank | `erank` | How many of the numbers carry information? | Falls steadily |
+| Loss | `loss` | How close the guesses are | None: it can fall while the model gets worse |
 
-## What gets logged
+Look at the spread first. Once a model has fully collapsed, all that's left is noise: in the curves from step 3, the collapsed
+run's k-NN jumps around and its effective rank looks *high*. Only the spread shows clearly that it's broken.
 
-Every `eval.every` epochs, `runs/<name>/log.jsonl` gets, for the target encoder's
-average-pooled features on the test split:
+`eval.py` adds a **linear probe**: one layer trained on the finished features, with labels. It stops too early for the
+untrained network and is unfair to it (39.6%, where a full fit gets at least 47.1%). [RESULTS.md](RESULTS.md) has both numbers.
 
-- `loss`: training loss (do not trust it alone; it can fall because of collapse)
-- `std_norm`: per-dimension std of L2-normalised features x sqrt(dim); falls toward 0 on collapse
-- `erank`: effective rank of the feature matrix; a steady fall means dimensional collapse
-- `knn`: weighted 20-NN accuracy (cosine, temperature 0.07)
+## The four sizes
 
-Epoch 0 is the untrained network, so every run carries its own baseline.
+| Config | Data | Encoder | Hardware | Status |
+| --- | --- | --- | --- | --- |
+| `shapes_cpu.yaml` | 8,000 drawn shapes, 32 px | 0.8M parameters | Any laptop | [Results](RESULTS.md#cpu-sanity-runs-dec-14-2026) |
+| `cifar10_vit_tiny.yaml` | CIFAR-10, 32 px | ViT-Tiny, 5.3M | Recent laptop or one GPU | [Results](RESULTS.md) |
+| `stl10_vit_small.yaml` | STL-10, 100,000 images, 96 px | ViT-Small | One 40-48 GB GPU | Not run yet |
+| `imagenet100_vit_small.yaml` | ImageNet-100, 224 px | ViT-Small | One 40-48 GB GPU or more | Not run yet |
 
-## Layout
+Change any setting with `--set`, for example `--set optim.epochs=50 model.depth=6`. There is also `digits_cpu.yaml`, where
+the full recipe collapses on scikit-learn's tiny digits.
 
+<details>
+<summary>Finish a long run sooner</summary>
+
+Continue it with a shorter plan rather than just stopping it. The learning rate, weight decay and EMA then wind down by the
+new last epoch, and `replanned.json` in the run's folder records the change:
+
+```bash
+python train.py --config configs/cifar10_vit_tiny.yaml --resume runs/cifar10_state --replan --set optim.epochs=100
 ```
-jepa/vit.py      ViT encoder + narrow predictor, fixed 2D sin-cos position embeddings
-jepa/masks.py    I-JEPA multi-block masking
-jepa/data.py     CIFAR-10, STL-10, ImageFolder, sklearn digits, procedural shapes
-jepa/metrics.py  collapse monitors, k-NN, linear probe
-train.py         training loop with LR / WD / EMA schedules, bf16 on GPU
-eval.py          frozen-feature evaluation and baselines
-jepa/resume.py   save and continue a run
-pool_job.py      the CIFAR-10 run as one Resource Mesh job
-tests/           an interrupted run must match an uninterrupted one
-configs/         one YAML per rung
-figures.py       the CIFAR-10 figures in results/figures
-RESULTS.md       what the runs produced
-```
+</details>
+
+<details>
+<summary>The other files</summary>
+
+- `demo.py`, `plot.py`: the pictures and curves from steps 1 and 3.
+- `figures.py`: the CIFAR-10 figures in `results/figures`.
+- `jepa/resume.py`: stop a run and continue it with exactly the same result.
+- `pool_job.py`: the CIFAR-10 run as one job on Resource Mesh, my own pool for sharing computers, which isn't public yet.
+- `tests/`: run them with `python -m unittest discover -s tests` (about 4 minutes).
+</details>
+
+## Limits
+
+This is for learning, not for records. The CIFAR-10 result is one run with one seed on 32 px images, so it can't be compared
+with the I-JEPA paper, which trains much larger models on ImageNet. The training schedule follows the paper (Appendix A).
 
 ## References
 
-- I-JEPA: Assran et al., *Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture*, CVPR 2023. https://arxiv.org/abs/2301.08243 (official code, archived: https://github.com/facebookresearch/ijepa)
-- V-JEPA 2: https://arxiv.org/abs/2506.09985, code https://github.com/facebookresearch/vjepa2
-- LeJEPA: Balestriero and LeCun, https://arxiv.org/abs/2511.08544, code https://github.com/rbalestr-lab/lejepa
-- SADL: Sun et al., arXiv 2611.21596 (on encoder-side collapse)
+- **JEPA:** LeCun, *A Path Towards Autonomous Machine Intelligence*, 2022, the paper that proposes it.
+  [Paper](https://openreview.net/forum?id=BZ5a1r-kVsf)
+- **I-JEPA:** Assran et al., *Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture*, CVPR 2023.
+  [Paper](https://arxiv.org/abs/2301.08243), [official code](https://github.com/facebookresearch/ijepa)
+- **V-JEPA 2:** [paper](https://arxiv.org/abs/2506.09985), [code](https://github.com/facebookresearch/vjepa2)
+- **LeJEPA:** Balestriero and LeCun. [Paper](https://arxiv.org/abs/2511.08544), [code](https://github.com/rbalestr-lab/lejepa)
+- **SADL:** Sun et al., on collapse the usual checks miss. [Paper](https://arxiv.org/abs/2611.21596)
 
-This is an independent educational implementation, not affiliated with Meta.
+Built together with an AI coding assistant. An independent educational project, not affiliated with Meta.
+[MIT licence](LICENSE).
