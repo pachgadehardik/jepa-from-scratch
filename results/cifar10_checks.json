@@ -1,0 +1,5 @@
+{
+  "target_encoder": {"knn": 0.7456, "linear_probe": 0.7691, "best_linear_probe": 0.7720, "knn_animal_or_vehicle": 0.9613},
+  "random_init": {"knn": 0.3159, "linear_probe": 0.3958, "best_linear_probe": 0.4706, "knn_animal_or_vehicle": 0.7859},
+  "raw_pixels": {"knn": 0.4568, "linear_probe": 0.3922, "best_linear_probe": 0.4144}
+}

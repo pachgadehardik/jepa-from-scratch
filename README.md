@@ -7,6 +7,11 @@ built to learn how JEPA training works and how it fails. About 600 lines, no fra
 **After:** you can train one on one GPU (or a laptop CPU for the smallest run), watch the
 collapse monitors, and compare against honest baselines.
 
+**First real result:** 200 epochs on CIFAR-10 without labels reach 74.6% with k-NN, against 31.6% for the same network
+untrained and 45.7% for raw pixels. Curves, checks and limits are in [RESULTS.md](RESULTS.md).
+
+![Training curves on CIFAR-10](results/figures/cifar10_training.png)
+
 ## What it does
 
 1. Masks 4 target blocks (15-20% of the image each) and keeps a large context block (85-100%)
@@ -111,7 +116,8 @@ jepa/resume.py   save and continue a run
 pool_job.py      the CIFAR-10 run as one Resource Mesh job
 tests/           an interrupted run must match an uninterrupted one
 configs/         one YAML per rung
-RESULTS.md       what the CPU sanity runs produced
+figures.py       the CIFAR-10 figures in results/figures
+RESULTS.md       what the runs produced
 ```
 
 ## References
